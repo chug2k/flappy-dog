@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Flappy Dog</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #6b3fa0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    user-select: none;
+    background: linear-gradient(180deg, #2a1a4a 0%, #6b3fa0 50%, #b794d4 100%);
+  }
+  canvas {
+    background: linear-gradient(#9b6dd7 0%, #b794d4 75%, #d4a5e8 75%, #d4a5e8 100%);
+    display: block;
+    box-shadow: 0 0 48px rgba(155, 109, 215, 0.6), 0 8px 32px rgba(0,0,0,0.4);
+    border-radius: 4px;
+    touch-action: manipulation;
+    cursor: pointer;
+    max-width: 100%;
+    max-height: 100vh;
+  }
+  .hint {
+    color: #f0d4ff;
+    margin-top: 12px;
+    font-size: 14px;
+    text-shadow: 1px 1px 2px rgba(0,0,0,0.6), 0 0 8px rgba(255,150,255,0.5);
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="400" height="600"></canvas>
+<div class="hint">Click, tap, or press SPACE to flap</div>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+  const GROUND_H = 100;
+
+  const GRAVITY = 0.45;
+  const FLAP = -7.5;
+  const PIPE_W = 60;
+  const PIPE_GAP = 150;
+  const PIPE_SPEED = 2.2;
+  const PIPE_SPACING = 220;
+
+  const STATE = { READY: 0, PLAYING: 1, GAME_OVER: 2 };
+  let state = STATE.READY;
+
+  let bird, pipes, score, best, groundOffset, frame, flashAlpha;
+
+  best = parseInt(localStorage.getItem('flappyDogBest') || '0', 10);
+
+  function reset() {
+    bird = { x: 90, y: H / 2, vy: 0, r: 18, rot: 0 };
+    pipes = [];
+    score = 0;
+    groundOffset = 0;
+    frame = 0;
+    flashAlpha = 0;
+    spawnPipe(W + 100);
+    spawnPipe(W + 100 + PIPE_SPACING);
+    spawnPipe(W + 100 + PIPE_SPACING * 2);
+  }
+
+  function spawnPipe(x) {
+    const minTop = 50;
+    const maxTop = H - GROUND_H - PIPE_GAP - 50;
+    const topH = minTop + Math.random() * (maxTop - minTop);
+    pipes.push({ x, topH, passed: false });
+  }
+
+  function flap() {
+    if (state === STATE.READY) {
+      state = STATE.PLAYING;
+      bird.vy = FLAP;
+    } else if (state === STATE.PLAYING) {
+      bird.vy = FLAP;
+    } else if (state === STATE.GAME_OVER) {
+      reset();
+      state = STATE.READY;
+    }
+  }
+
+  function update() {
+    frame++;
+    if (state === STATE.READY) {
+      bird.y = H / 2 + Math.sin(frame * 0.1) * 6;
+      groundOffset = (groundOffset + PIPE_SPEED) % 24;
+      return;
+    }
+
+    if (state === STATE.PLAYING) {
+      bird.vy += GRAVITY;
+      bird.y += bird.vy;
+      bird.rot = Math.max(-0.5, Math.min(1.3, bird.vy * 0.08));
+
+      groundOffset = (groundOffset + PIPE_SPEED) % 24;
+
+      for (const p of pipes) p.x -= PIPE_SPEED;
+
+      while (pipes.length && pipes[0].x + PIPE_W < 0) pipes.shift();
+
+      const last = pipes[pipes.length - 1];
+      if (last.x < W - PIPE_SPACING) spawnPipe(last.x + PIPE_SPACING);
+
+      for (const p of pipes) {
+        if (!p.passed && p.x + PIPE_W < bird.x) {
+          p.passed = true;
+          score++;
+        }
+        if (collides(bird, p)) return gameOver();
+      }
+
+      if (bird.y + bird.r >= H - GROUND_H) {
+        bird.y = H - GROUND_H - bird.r;
+        return gameOver();
+      }
+      if (bird.y - bird.r < 0) {
+        bird.y = bird.r;
+        bird.vy = 0;
+      }
+    } else if (state === STATE.GAME_OVER) {
+      if (bird.y + bird.r < H - GROUND_H) {
+        bird.vy += GRAVITY;
+        bird.y += bird.vy;
+        bird.rot = Math.min(1.5, bird.rot + 0.05);
+      } else {
+        bird.y = H - GROUND_H - bird.r;
+      }
+      if (flashAlpha > 0) flashAlpha -= 0.05;
+    }
+  }
+
+  function collides(b, p) {
+    const bx = b.x, by = b.y, r = b.r;
+    const inX = bx + r > p.x && bx - r < p.x + PIPE_W;
+    if (!inX) return false;
+    const inTop = by - r < p.topH;
+    const inBottom = by + r > p.topH + PIPE_GAP;
+    return inTop || inBottom;
+  }
+
+  function gameOver() {
+    if (state !== STATE.PLAYING) return;
+    state = STATE.GAME_OVER;
+    flashAlpha = 0.6;
+    if (score > best) {
+      best = score;
+      localStorage.setItem('flappyBest', String(best));
+    }
+  }
+
+  function drawSparkle(x, y, size, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * size, Math.sin(a) * size);
+      ctx.lineTo(Math.cos(a + 0.4) * size * 0.3, Math.sin(a + 0.4) * size * 0.3);
+    }
+    ctx.fill();
+    ctx.fillStyle = '#ffd1ff';
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawUnicorn(x, y, scale, bobPhase) {
+    ctx.save();
+    ctx.translate(x, y + Math.sin(bobPhase) * 4);
+    ctx.scale(scale, scale);
+
+    // Rainbow tail
+    const tailColors = ['#ff6b9d', '#ffb347', '#ffe066', '#7fff7f', '#7fd1ff', '#b794ff'];
+    for (let i = 0; i < tailColors.length; i++) {
+      ctx.strokeStyle = tailColors[i];
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-22, 0 + i * 1.5);
+      ctx.quadraticCurveTo(-32 - i, 6 + i * 2, -28 - i, 16 + i * 2);
+      ctx.stroke();
+    }
+
+    // Body
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#d4a5e8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 22, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Head
+    ctx.beginPath();
+    ctx.ellipse(18, -6, 11, 9, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Legs
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-12, 10, 4, 8);
+    ctx.fillRect(-2, 10, 4, 8);
+    ctx.fillRect(8, 10, 4, 8);
+    ctx.fillRect(14, 10, 4, 8);
+
+    // Rainbow mane
+    for (let i = 0; i < tailColors.length; i++) {
+      ctx.fillStyle = tailColors[i];
+      ctx.beginPath();
+      ctx.arc(10 + i, -10 - i * 0.5, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Horn
+    ctx.fillStyle = '#ffd84c';
+    ctx.strokeStyle = '#f0b730';
+    ctx.beginPath();
+    ctx.moveTo(22, -14);
+    ctx.lineTo(20, -22);
+    ctx.lineTo(25, -14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Eye
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.arc(22, -7, 1.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawClouds() {
+    const cloudOffset = (frame * 0.3) % 250;
+    for (let i = -1; i < 4; i++) {
+      const x = i * 180 - cloudOffset + 60;
+      const y = 80 + (i % 2) * 60;
+      drawUnicorn(x, y, 0.9 + (i % 2) * 0.15, frame * 0.05 + i);
+    }
+    // sparkles
+    for (let i = 0; i < 12; i++) {
+      const sx = ((i * 73 + frame * 0.4) % (W + 40)) - 20;
+      const sy = 20 + (i * 47) % (H - GROUND_H - 40);
+      const a = 0.4 + 0.4 * Math.sin(frame * 0.05 + i);
+      drawSparkle(sx, sy, 4, a);
+    }
+  }
+
+  function drawPipe(p) {
+    const x = p.x;
+    const topH = p.topH;
+    const bottomY = topH + PIPE_GAP;
+    const bottomH = H - GROUND_H - bottomY;
+
+    const grad = ctx.createLinearGradient(x, 0, x + PIPE_W, 0);
+    grad.addColorStop(0, '#5b2a8a');
+    grad.addColorStop(0.5, '#a060e0');
+    grad.addColorStop(1, '#3d1a66');
+    ctx.fillStyle = grad;
+
+    ctx.fillRect(x, 0, PIPE_W, topH);
+    ctx.fillRect(x, bottomY, PIPE_W, bottomH);
+
+    ctx.fillStyle = '#3d1a66';
+    ctx.fillRect(x - 4, topH - 22, PIPE_W + 8, 22);
+    ctx.fillRect(x - 4, bottomY, PIPE_W + 8, 22);
+
+    const capGrad = ctx.createLinearGradient(x - 4, 0, x + PIPE_W + 4, 0);
+    capGrad.addColorStop(0, '#5b2a8a');
+    capGrad.addColorStop(0.5, '#c084f5');
+    capGrad.addColorStop(1, '#3d1a66');
+    ctx.fillStyle = capGrad;
+    ctx.fillRect(x - 4, topH - 22, PIPE_W + 8, 18);
+    ctx.fillRect(x - 4, bottomY + 4, PIPE_W + 8, 18);
+
+    // sparkle accents on caps
+    ctx.fillStyle = 'rgba(255, 220, 255, 0.7)';
+    ctx.fillRect(x + 4, topH - 18, 4, 10);
+    ctx.fillRect(x + 4, bottomY + 8, 4, 10);
+  }
+
+  function drawGround() {
+    ctx.fillStyle = '#d4a5e8';
+    ctx.fillRect(0, H - GROUND_H, W, GROUND_H);
+
+    ctx.fillStyle = '#a96fd4';
+    for (let x = -groundOffset; x < W; x += 24) {
+      ctx.fillRect(x, H - GROUND_H, 12, 12);
+    }
+
+    // rainbow strip on top
+    const stripeColors = ['#ff6b9d', '#ffb347', '#ffe066', '#7fff7f', '#7fd1ff', '#b794ff'];
+    const stripeH = 2;
+    for (let i = 0; i < stripeColors.length; i++) {
+      ctx.fillStyle = stripeColors[i];
+      ctx.fillRect(0, H - GROUND_H - (stripeColors.length - i) * stripeH, W, stripeH);
+    }
+  }
+
+  function drawBird() {
+    ctx.save();
+    ctx.translate(bird.x, bird.y);
+    ctx.rotate(bird.rot);
+
+    const earWag = state === STATE.PLAYING || state === STATE.READY
+      ? Math.sin(frame * 0.4) * 0.3
+      : 0;
+
+    // Tail
+    ctx.fillStyle = '#c084f5';
+    ctx.strokeStyle = '#6b3fa0';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(-18, -4, 7, 4, -0.5 + earWag, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Body (purple dog)
+    const bodyGrad = ctx.createLinearGradient(0, -bird.r, 0, bird.r);
+    bodyGrad.addColorStop(0, '#d4a5e8');
+    bodyGrad.addColorStop(1, '#9b6dd7');
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.ellipse(-2, 2, bird.r + 2, bird.r - 1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = '#d4a5e8';
+    ctx.beginPath();
+    ctx.arc(10, -4, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Floppy ears
+    ctx.fillStyle = '#6b3fa0';
+    ctx.beginPath();
+    ctx.ellipse(4, -8 + earWag * 2, 4, 8, -0.6 + earWag, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(16, -8 - earWag * 2, 4, 8, 0.6 - earWag, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Snout
+    ctx.fillStyle = '#e8c5f5';
+    ctx.beginPath();
+    ctx.ellipse(18, 0, 6, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Nose
+    ctx.fillStyle = '#2a1a4a';
+    ctx.beginPath();
+    ctx.arc(22, -1, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eye
+    ctx.fillStyle = 'white';
+    ctx.beginPath();
+    ctx.arc(11, -6, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2a1a4a';
+    ctx.beginPath();
+    ctx.arc(12.5, -6, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'white';
+    ctx.beginPath();
+    ctx.arc(13, -6.5, 0.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Legs (little paws)
+    ctx.fillStyle = '#9b6dd7';
+    ctx.fillRect(-6, 10, 4, 5);
+    ctx.fillRect(4, 10, 4, 5);
+
+    // Tongue
+    if (state === STATE.PLAYING || state === STATE.READY) {
+      ctx.fillStyle = '#ff6b9d';
+      ctx.beginPath();
+      ctx.ellipse(21, 4, 2, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawText(text, x, y, size, color, stroke) {
+    ctx.font = `bold ${size}px -apple-system, "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (stroke) {
+      ctx.lineWidth = Math.max(3, size / 8);
+      ctx.strokeStyle = stroke;
+      ctx.strokeText(text, x, y);
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+
+  function drawHUD() {
+    if (state === STATE.READY) {
+      drawText('Flappy Dog', W / 2, 140, 44, '#fff', '#3d1a66');
+      drawText('Click / Tap / SPACE', W / 2, 200, 18, '#fff', '#3d1a66');
+    } else if (state === STATE.PLAYING) {
+      drawText(String(score), W / 2, 70, 48, '#fff', '#3d1a66');
+    } else if (state === STATE.GAME_OVER) {
+      ctx.fillStyle = 'rgba(42, 26, 74, 0.7)';
+      ctx.fillRect(40, 160, W - 80, 240);
+      ctx.strokeStyle = '#c084f5';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(40, 160, W - 80, 240);
+
+      drawText('Game Over', W / 2, 200, 36, '#fff', '#3d1a66');
+      drawText('Score', W / 2, 250, 18, '#ffd1ff');
+      drawText(String(score), W / 2, 285, 40, '#fff', '#3d1a66');
+      drawText('Best', W / 2, 325, 18, '#ffd1ff');
+      drawText(String(best), W / 2, 358, 30, '#fff', '#3d1a66');
+      drawText('Click to play again', W / 2, 425, 16, '#fff', '#3d1a66');
+    }
+
+    if (flashAlpha > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${flashAlpha})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  function render() {
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, H - GROUND_H);
+    skyGrad.addColorStop(0, '#2a1a4a');
+    skyGrad.addColorStop(0.5, '#6b3fa0');
+    skyGrad.addColorStop(1, '#b794d4');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, H - GROUND_H);
+
+    drawClouds();
+    for (const p of pipes) drawPipe(p);
+    drawGround();
+    drawBird();
+    drawHUD();
+  }
+
+  function loop() {
+    update();
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  canvas.addEventListener('mousedown', flap);
+  canvas.addEventListener('touchstart', e => { e.preventDefault(); flap(); }, { passive: false });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      flap();
+    }
+  });
+
+  reset();
+  loop();
+})();
+</script>
+</body>
+</html>
